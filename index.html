@@ -113,6 +113,33 @@
   .sk-logo .sk-est{font-family:'IM Fell English SC',Georgia,serif;font-size:11px;letter-spacing:6px;color:#E8D9B5;margin-top:2px}
   .sk-logo .sk-dev{font-size:12px;color:#E8D9B5;margin-top:6px}
   @media (max-width:360px){ .sk-logo .sk-name{font-size:28px} }
+
+  /* ---- आवाज आज्ञा (Voice Command) ---- */
+  #vcFab{position:fixed;right:18px;bottom:calc(20px + env(safe-area-inset-bottom,0px));width:58px;height:58px;border-radius:50%;border:0;background:var(--g2);color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer;z-index:15;display:none;align-items:center;justify-content:center}
+  #vcFab svg{width:26px;height:26px}
+  body:not(.login):not(.inapp) #vcFab{display:flex}
+  #vcBarBtn{display:none !important}
+  body.inapp #vcBarBtn{display:inline-flex !important;align-items:center;gap:4px}
+  #vcPanel{position:fixed;inset:0;background:rgba(10,30,15,.55);z-index:30;display:flex;align-items:flex-end;justify-content:center;padding:12px}
+  #vcPanel[hidden]{display:none}
+  .vcbox{background:#fff;border-radius:16px;width:100%;max-width:460px;padding:18px 16px calc(16px + env(safe-area-inset-bottom,0px));box-shadow:0 10px 30px rgba(0,0,0,.3)}
+  .vchead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+  .vchead b{color:var(--g);font-size:17px}
+  .vchead button{background:none;border:0;font-size:22px;cursor:pointer;color:#6a7765;padding:4px 8px}
+  #vcMicBig{width:76px;height:76px;border-radius:50%;border:0;background:var(--g2);color:#fff;display:flex;align-items:center;justify-content:center;margin:6px auto 10px;cursor:pointer}
+  #vcMicBig svg{width:34px;height:34px}
+  #vcMicBig.on{background:#c0392b;animation:vcPulse 1s infinite}
+  @keyframes vcPulse{0%{box-shadow:0 0 0 0 rgba(192,57,43,.5)}100%{box-shadow:0 0 0 18px rgba(192,57,43,0)}}
+  #vcStatus{text-align:center;font-size:14px;color:#3d4a39;min-height:20px}
+  #vcHeard{text-align:center;font-size:16px;font-weight:600;color:#17221b;min-height:22px;margin:6px 0}
+  #vcReply{text-align:center;font-size:15px;color:var(--g);min-height:20px;margin-bottom:8px;line-height:1.45}
+  #vcChoices{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:6px 0 10px}
+  #vcChoices button{font:inherit;font-size:14px;border:1px solid #c9d2c5;background:#f4f8f2;border-radius:10px;padding:9px 12px;cursor:pointer;min-height:40px}
+  .vctype{display:flex;gap:8px;margin-top:6px}
+  .vctype input{flex:1;font:inherit;font-size:15px;padding:10px;border:1px solid #c9d2c5;border-radius:10px;min-width:0}
+  .vctype button{font:inherit;font-size:14px;background:var(--g2);color:#fff;border:0;border-radius:10px;padding:0 14px;cursor:pointer}
+  .vchelp{font-size:12px;color:#6a7765;margin-top:10px;line-height:1.5}
+  @media print{ #vcFab,#vcPanel{display:none !important} }
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&amp;family=Rozha+One&amp;display=swap">
 </head>
@@ -174,7 +201,20 @@
   </div>
 </div>
 
-<div id="bar"><button type="button" id="homeBtn">← Home</button><span class="t" id="barTitle"></span><span class="barcredit">Developed by<br>Mr. Pradip Ghule Patil.</span></div>
+<div id="bar"><button type="button" id="homeBtn">← Home</button><button type="button" id="vcBarBtn" title="आवाज आज्ञा" aria-label="आवाज आज्ञा"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="22"/></svg></button><span class="t" id="barTitle"></span><span class="barcredit">Developed by<br>Mr. Pradip Ghule Patil.</span></div>
+<button type="button" id="vcFab" title="आवाज आज्ञा" aria-label="आवाज आज्ञा"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="22"/></svg></button>
+<div id="vcPanel" role="dialog" aria-modal="true" aria-label="आवाज आज्ञा" hidden>
+  <div class="vcbox">
+    <div class="vchead"><b>आवाज आज्ञा</b><button type="button" id="vcClose" aria-label="बंद करा">&times;</button></div>
+    <button type="button" id="vcMicBig" aria-label="बोला"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="22"/></svg></button>
+    <div id="vcStatus">माइक दाबा आणि बोला</div>
+    <div id="vcHeard"></div>
+    <div id="vcReply"></div>
+    <div id="vcChoices"></div>
+    <form class="vctype" id="vcForm"><input id="vcText" type="text" placeholder="किंवा इथे लिहा… (उदा. कोटेशन उघड)" autocomplete="off"><button type="submit">ठीक</button></form>
+    <div class="vchelp">उदा.: "कोटेशन उघड", "डेली रिपोर्ट", "प्रस्ताव", "इनव्हॉइस", "ई-वे बिल", "मटेरियल इस्टिमेट", "ऑफ साईज", "होम"</div>
+  </div>
+</div>
 <div id="frames"></div>
 <div id="loading">Opening…</div>
 
@@ -374,7 +414,188 @@
   document.querySelectorAll(".card").forEach(c => c.onclick = () => show(c.dataset.app, true));
   $("homeBtn").onclick = () => { if(history.state && history.state.app) history.back(); else home(true); };
   window.addEventListener("popstate", e => { if(!getSession()) return; if(e.state && e.state.app) show(e.state.app, false); else home(false); });
+  window.__vcOpen = app => show(app, true);
+  window.__vcHome = () => home(true);
+  window.__vcTitles = TITLES;
+  window.__vcSession = getSession;
   checkSession();
+})();
+</script>
+<script>
+/* ===== आवाज आज्ञा (Voice Command) — Phase 1: बोलून App उघडणे =====
+   - सर्व कर्मचाऱ्यांना (Login असताना) दिसते. आवाज कुठेही साठवला जात नाही; फक्त ओळखलेली अक्षरे वापरली जातात.
+   - समजले नाही / दोन पर्याय जुळले तर परत विचारतो. Delete / Save / Rate बदल आवाजाने होत नाहीत.
+   - प्रत्येक आज्ञेची नोंद (कोण, कधी, काय) या डिव्हाइसवर "vcLog" मध्ये राहते. */
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var APPS = [
+    { app:"ewaybill",  name:"ई-वे बिल",          words:["ई-वे","ईवे","ई वे","इ वे","ई-वे","eway","e-way","e way","वे बिल","वेबिल","ewb","ई वे बिल"] },
+    { app:"daily",     name:"डेली रिपोर्ट",       words:["डेली","daily","रिपोर्ट","report","रिपोर्टिंग","हजेरी","अटेंडन्स","attendance","लेबर","labour","labor","मजूर","साइट खर्च","साईट खर्च"] },
+    { app:"estimate",  name:"मटेरियल इस्टिमेट",   words:["मटेरियल","material","इस्टिमेट","एस्टिमेट","estimate","अंदाजपत्रक","माल यादी"] },
+    { app:"quotation", name:"कोटेशन",            words:["कोटेशन","कोटेशन","quotation","quote","कोट","कोटेसन","कुटेशन"] },
+    { app:"prastav",   name:"प्रस्ताव",           words:["प्रस्ताव","प्रस्तावा","proposal","प्रपत्र","फॉर्म","form","prastav","फाईल","फाइल"] },
+    { app:"invoice",   name:"टॅक्स इनव्हॉइस",     words:["इनव्हॉइस","इनवॉइस","इन्व्हॉइस","इनव्हाईस","invoice","टॅक्स","tax","बिल","bill","जीएसटी","gst"] },
+    { app:"offsize",   name:"ऑफ साईज डायग्राम",  words:["ऑफ साईज","ऑफसाईज","ऑफ साइज","off size","offsize","डायग्राम","diagram","नकाशा","ड्रॉइंग","drawing","लेआउट","layout"] }
+  ];
+  var HOME_WORDS = ["होम","home","मुख्य पान","मुख्यपान","डॅशबोर्ड","dashboard","मागे जा","बाहेर"];
+  var YES = ["हो","होय","हां","ha","haa","yes","ok","ओके","बरोबर","चालेल","करा","कर"];
+  var NO  = ["नाही","नको","no","रद्द","cancel","राहूदे","राहू दे"];
+  var NUMS = { "1":0,"एक":0,"पहिला":0,"पहिलं":0,"पहिले":0,"first":0,"one":0,"१":0,
+               "2":1,"दोन":1,"दुसरा":1,"दुसरं":1,"दुसरे":1,"second":1,"two":1,"२":1,
+               "3":2,"तीन":2,"तिसरा":2,"तिसरं":2,"तिसरे":2,"third":2,"three":2,"३":2 };
+
+  var pending = null;   // { choices:[app...] } when waiting for an answer
+  var rec = null, listening = false;
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  function norm(t){ return (" " + String(t || "").toLowerCase().replace(/[.,!?।]/g," ").replace(/\s+/g," ").trim() + " "); }
+  function has(t, w){ return t.indexOf(w.toLowerCase()) >= 0; }
+  function hasWord(t, w){ return t.indexOf(" " + w.toLowerCase() + " ") >= 0; }
+
+  function say(text){
+    $("vcReply").textContent = text;
+    try{
+      if(!window.speechSynthesis) return;
+      var vs = speechSynthesis.getVoices() || [];
+      var v = vs.filter(function(x){ return /^mr/i.test(x.lang); })[0] || vs.filter(function(x){ return /^hi/i.test(x.lang); })[0];
+      if(!v) return;   // मराठी/हिंदी आवाज नसेल तर फक्त लिहून दाखवतो
+      speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = v.lang; u.rate = 1;
+      speechSynthesis.speak(u);
+    }catch(e){}
+  }
+  function choices(list){
+    var box = $("vcChoices"); box.innerHTML = "";
+    (list || []).forEach(function(c, i){
+      var b = document.createElement("button"); b.type = "button";
+      b.textContent = (i + 1) + ") " + c.label;
+      b.onclick = c.go; box.appendChild(b);
+    });
+  }
+  function log(heard, result){
+    try{
+      var s = window.__vcSession && window.__vcSession();
+      var who = s ? (s.isAdmin ? "EMP1" : (s.employeeId || s.name || "?")) : "?";
+      var L = JSON.parse(localStorage.getItem("vcLog") || "[]");
+      L.push({ at:new Date().toISOString(), who:who, heard:heard, result:result });
+      if(L.length > 200) L = L.slice(-200);
+      localStorage.setItem("vcLog", JSON.stringify(L));
+    }catch(e){}
+  }
+  function nameOf(app){ for(var i = 0; i < APPS.length; i++) if(APPS[i].app === app) return APPS[i].name; return app; }
+
+  function openApp(app, heard){
+    pending = null; choices([]);
+    say(nameOf(app) + " उघडत आहे…");
+    log(heard, "open:" + app);
+    setTimeout(function(){ closePanel(); window.__vcOpen && window.__vcOpen(app); }, 700);
+  }
+  function goHome(heard){
+    pending = null; choices([]);
+    say("होम पान उघडत आहे…"); log(heard, "home");
+    setTimeout(function(){ closePanel(); window.__vcHome && window.__vcHome(); }, 600);
+  }
+  function askAgain(heard){
+    log(heard, "not-understood");
+    say("माफ करा, समजलं नाही. पुन्हा सांगा, किंवा खालून निवडा.");
+    pending = { choices: APPS.map(function(a){ return a.app; }) };
+    choices(APPS.map(function(a){ return { label:a.name, go:function(){ openApp(a.app, heard + " → " + a.name); } }; }));
+  }
+
+  function handle(text){
+    var heard = String(text || "").trim();
+    $("vcHeard").textContent = heard ? "“" + heard + "”" : "";
+    if(!heard){ askAgain(""); return; }
+    var t = norm(heard);
+
+    // आधी प्रश्न विचारला असेल तर त्याचे उत्तर
+    if(pending && pending.choices){
+      for(var k in NUMS){ if(hasWord(t, k) && pending.choices[NUMS[k]]){ openApp(pending.choices[NUMS[k]], heard); return; } }
+      if(pending.choices.length === 1){
+        for(var y = 0; y < YES.length; y++) if(hasWord(t, YES[y])){ openApp(pending.choices[0], heard); return; }
+      }
+      for(var n = 0; n < NO.length; n++) if(hasWord(t, NO[n])){ pending = null; choices([]); say("ठीक आहे, रद्द केलं."); log(heard, "cancel"); return; }
+    }
+
+    for(var h = 0; h < HOME_WORDS.length; h++) if(has(t, HOME_WORDS[h])){ goHome(heard); return; }
+
+    // जुळणारे App शोधा (ई-वे बिल आधी, कारण त्यात "बिल" शब्द आहे)
+    var hits = [];
+    APPS.forEach(function(a){
+      var score = 0;
+      a.words.forEach(function(w){ if(has(t, w)) score += w.length; });
+      if(score) hits.push({ app:a.app, score:score });
+    });
+    if(hits.some(function(x){ return x.app === "ewaybill"; })) hits = hits.filter(function(x){ return x.app !== "invoice" || x.score > 6; });
+    hits.sort(function(a, b){ return b.score - a.score; });
+
+    if(!hits.length){ askAgain(heard); return; }
+    if(hits.length === 1 || hits[0].score >= hits[1].score * 2){ openApp(hits[0].app, heard); return; }
+
+    // दोन पर्याय जुळले → विचारा
+    var top = hits.slice(0, 3).map(function(x){ return x.app; });
+    pending = { choices: top };
+    log(heard, "ask:" + top.join(","));
+    say("कोणतं उघडू? " + top.map(function(a, i){ return (i + 1) + ") " + nameOf(a); }).join(", "));
+    choices(top.map(function(a){ return { label:nameOf(a), go:function(){ openApp(a, heard + " → " + nameOf(a)); } }; }));
+  }
+
+  function startListen(){
+    if(!SR){ $("vcStatus").textContent = "या Browser मध्ये आवाज ओळख नाही — खाली लिहून आज्ञा द्या."; $("vcText").focus(); return; }
+    if(listening){ try{ rec.stop(); }catch(e){} return; }
+    try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+    rec = new SR();
+    rec.lang = "mr-IN"; rec.interimResults = true; rec.maxAlternatives = 3; rec.continuous = false;
+    var finalText = "", gotFinal = false;
+    rec.onstart = function(){ listening = true; $("vcMicBig").classList.add("on"); $("vcStatus").textContent = "ऐकत आहे… बोला"; };
+    rec.onresult = function(e){
+      var interim = "";
+      for(var i = e.resultIndex; i < e.results.length; i++){
+        var r = e.results[i];
+        if(r.isFinal){
+          // सर्व पर्याय एकत्र तपासतो, म्हणजे एखादा शब्द चुकला तरी ओळख होते
+          var alts = []; for(var j = 0; j < r.length; j++) alts.push(r[j].transcript);
+          finalText = alts.join(" | "); gotFinal = true;
+          $("vcHeard").textContent = "“" + r[0].transcript + "”";
+        } else interim += r[0].transcript;
+      }
+      if(interim) $("vcHeard").textContent = "“" + interim + "…”";
+    };
+    rec.onerror = function(e){
+      var m = { "not-allowed":"माइकची परवानगी नाही — Browser मध्ये Microphone Allow करा.",
+                "service-not-allowed":"माइकची परवानगी नाही — Browser मध्ये Microphone Allow करा.",
+                "no-speech":"काहीच ऐकू आलं नाही. पुन्हा माइक दाबा.",
+                "network":"Internet नाही — आवाज ओळखण्यासाठी Internet लागतं. खाली लिहून आज्ञा द्या.",
+                "audio-capture":"माइक सापडला नाही — माइक जोडलेला आहे का ते तपासा." };
+      $("vcStatus").textContent = m[e.error] || ("आवाज ओळख अडचण: " + e.error);
+    };
+    rec.onend = function(){
+      listening = false; $("vcMicBig").classList.remove("on");
+      if(gotFinal){ $("vcStatus").textContent = "माइक दाबा आणि बोला"; handle(finalText); }
+      else if($("vcStatus").textContent.indexOf("ऐकत") === 0) $("vcStatus").textContent = "काहीच ऐकू आलं नाही. पुन्हा माइक दाबा.";
+    };
+    try{ rec.start(); }catch(e){ $("vcStatus").textContent = "माइक सुरू झाला नाही — पुन्हा दाबा."; }
+  }
+
+  function openPanel(){
+    $("vcPanel").hidden = false; $("vcHeard").textContent = ""; $("vcReply").textContent = ""; choices([]); pending = null;
+    $("vcStatus").textContent = SR ? "माइक दाबा आणि बोला" : "या Browser मध्ये आवाज ओळख नाही — खाली लिहून आज्ञा द्या.";
+    if(SR) startListen();
+  }
+  function closePanel(){
+    $("vcPanel").hidden = true; pending = null;
+    try{ if(rec && listening) rec.abort(); }catch(e){}
+    try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+  }
+
+  $("vcFab").onclick = openPanel;
+  $("vcBarBtn").onclick = openPanel;
+  $("vcMicBig").onclick = startListen;
+  $("vcClose").onclick = closePanel;
+  $("vcPanel").addEventListener("click", function(e){ if(e.target === $("vcPanel")) closePanel(); });
+  $("vcForm").onsubmit = function(e){ e.preventDefault(); var v = $("vcText").value; $("vcText").value = ""; handle(v); };
+  document.addEventListener("keydown", function(e){ if(e.key === "Escape" && !$("vcPanel").hidden) closePanel(); });
+  try{ if(window.speechSynthesis) speechSynthesis.getVoices(); }catch(e){}
 })();
 </script>
 </body>
