@@ -420,6 +420,7 @@
   window.__vcHome = () => home(true);
   window.__vcTitles = TITLES;
   window.__vcSession = getSession;
+  window.__vcFrame = app => frames[app];
   checkSession();
 })();
 </script>
@@ -511,6 +512,8 @@
     var t = norm(heard);
 
     // आधी प्रश्न विचारला असेल तर त्याचे उत्तर
+    if(window.__vcQuote && window.__vcQuote.busy() && window.__vcQuote.handle(heard, t)) return;
+    if(window.__vcProp && window.__vcProp.busy() && window.__vcProp.handle(heard, t)) return;
     if(pending && pending.choices){
       for(var k in NUMS){ if(hasWord(t, k) && pending.choices[NUMS[k]]){ openApp(pending.choices[NUMS[k]], heard); return; } }
       if(pending.choices.length === 1){
@@ -519,6 +522,8 @@
       for(var n = 0; n < NO.length; n++) if(hasWord(t, NO[n])){ pending = null; choices([]); say("ठीक आहे, रद्द केलं."); log(heard, "cancel"); return; }
     }
 
+    if(window.__vcQuote && window.__vcQuote.handle(heard, t)) return;
+    if(window.__vcProp && window.__vcProp.handle(heard, t)) return;
     for(var h = 0; h < HOME_WORDS.length; h++) if(has(t, HOME_WORDS[h])){ goHome(heard); return; }
 
     // जुळणारे App शोधा (ई-वे बिल आधी, कारण त्यात "बिल" शब्द आहे)
@@ -599,6 +604,8 @@
     try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
   }
 
+  window.__vcUI = { say:say, choices:choices, log:log, close:closePanel, norm:norm, has:has, hasWord:hasWord,
+    clearPending:function(){ pending = null; }, YES:YES, NO:NO };
   $("vcFab").onclick = openPanel;
   $("vcBarBtn").onclick = openPanel;
   $("vcMicBig").onclick = startListen;
@@ -613,6 +620,516 @@
   $("vcForm").onsubmit = function(e){ e.preventDefault(); clearTimeout(vcT); var v = $("vcText").value; $("vcText").value = ""; handle(v); };
   document.addEventListener("keydown", function(e){ if(e.key === "Escape" && !$("vcPanel").hidden) closePanel(); });
   try{ if(window.speechSynthesis) speechSynthesis.getVoices(); }catch(e){}
+})();
+</script>
+<script>
+/* ===== आवाज आज्ञा — Phase 2: बोलून Quotation भरणे =====
+   उदा.: "राम पाटील पिंपळस FTSNH 4 मीटर 2080 कोटेशन बनव"
+   - नाव / प्रकार / साईज राहिले तर विचारतो; भरण्याआधी सारांश सांगून "भरू का?" विचारतो.
+   - फक्त फॉर्म भरतो. Save quotation कर्मचाऱ्याने स्वतः तपासून दाबायचे. */
+(function(){
+  var UI = function(){ return window.__vcUI; };
+  var st = null;   // { step:"ask-name"|"ask-type"|"ask-size"|"confirm", d:{...} }
+
+  var Q_WORDS = ["कोटेशन","कोटेसन","कुटेशन","quotation","quote","कोट "];
+  var MAKE = ["बनव","बनवा","बनवून","तयार","नवीन","नवे","new","make","create","कर "];
+  var TYPES = [
+    { v:"FTSNH", w:["ftsnh","f t s n h","एफटीएसएनएच","एफ टी एस एन एच","फ्लॅट","फ्लॅट टॉप","flat"] },
+    { v:"RTSNH", w:["rtsnh","r t s n h","आरटीएसएनएच","आर टी एस एन एच","राउंड","राऊंड","round"] },
+    { v:"Polyhouse", w:["polyhouse","poly house","पॉलीहाऊस","पॉलिहाऊस","पॉली हाऊस","पॉलि हाऊस","पॉलीहाउस","पोलीहाऊस"] } ];
+  var HEIGHT_OK = { FTSNH:["3.25","4"], RTSNH:["4","5"], Polyhouse:["6.5"] };
+  var DROP = ["कोटेशन","कोटेसन","कुटेशन","quotation","quote","बनव","बनवा","बनवून","तयार","कर","करा","नवीन","नवे","new","make","create",
+    "साठी","चे","ची","चा","चं","च्या","गाव","गावचे","मीटर","मिटर","मी","meter","metre","mt","mtr","चौरस","चौ","sq","square","स्क्वेअर",
+    "उंची","height","साईज","साइज","size","बाय","by","x","×","गुणिले","मोबाईल","मोबाइल","mobile","नंबर","number","नं","शेडनेट","shade","net","shadenet",
+    "हाऊस","house","for","of","to","the","a","कंपनी","company","ब्रँड","brand","प्रोफाईल","profile","स्कीम","scheme","रुंदी","लांबी","width","length","आणि","and","चा","एक","एकूण","total"];
+
+  function digits(t){ return String(t).replace(/[०-९]/g, function(c){ return "0123456789"["०१२३४५६७८९".indexOf(c)]; }); }
+
+  /* ---- देवनागरी → इंग्रजी अक्षरे (नाव / गावासाठी) ---- */
+  var V = {"अ":"a","आ":"a","इ":"i","ई":"i","उ":"u","ऊ":"u","ए":"e","ऐ":"ai","ओ":"o","औ":"au","ऋ":"ru","ॲ":"a","ऍ":"a","ऑ":"o"};
+  var M = {"ा":"a","ि":"i","ी":"i","ु":"u","ू":"u","े":"e","ै":"ai","ो":"o","ौ":"au","ृ":"ru","ॅ":"a","ॉ":"o"};
+  var C = {"क":"k","ख":"kh","ग":"g","घ":"gh","ङ":"n","च":"ch","छ":"chh","ज":"j","झ":"jh","ञ":"n","ट":"t","ठ":"th","ड":"d","ढ":"dh","ण":"n",
+           "त":"t","थ":"th","द":"d","ध":"dh","न":"n","प":"p","फ":"ph","ब":"b","भ":"bh","म":"m","य":"y","र":"r","ल":"l","व":"v","श":"sh","ष":"sh",
+           "स":"s","ह":"h","ळ":"l","क्ष":"ksh","ज्ञ":"dny"};
+  function tlWord(w){
+    if(!/[\u0900-\u097F]/.test(w)) return w;
+    var out = "", i = 0, ch = w.split("");
+    while(i < ch.length){
+      var c = ch[i], n = ch[i+1];
+      if(c === "\u093C"){ i++; continue; }
+      if(C[c]){
+        var cons = C[c];
+        if(n === "\u094D"){ out += cons; i += 2; continue; }
+        if(n && M[n]){ out += cons + M[n]; i += 2; continue; }
+        out += cons + "a"; i++; continue;
+      }
+      if(V[c]){ out += V[c]; i++; continue; }
+      if(M[c]){ out += M[c]; i++; continue; }
+      if(c === "ं" || c === "ँ"){ var nx = ch[i+1]; out += (nx && /[पफबभम]/.test(nx)) ? "m" : "n"; i++; continue; }
+      if(c === "ः"){ out += "h"; i++; continue; }
+      out += c; i++;
+    }
+    if(out.length > 2 && /[^aeiou]a$/.test(out) && C[ch[ch.length-1]]) out = out.slice(0, -1);   // शेवटचा 'अ' काढतो
+    return out.charAt(0).toUpperCase() + out.slice(1);
+  }
+  function tl(s){ return String(s).split(/\s+/).filter(Boolean).map(tlWord).join(" "); }
+  function skel(s){ return String(s).toLowerCase().replace(/[^a-z]/g,"").replace(/[aeiouh]/g,"").replace(/(.)\1+/g,"$1"); }
+
+  /* ---- वाक्यातून माहिती काढणे ---- */
+  function parse(raw, d){
+    d = d || {};
+    var t = " " + digits(raw).toLowerCase().replace(/[,|।!?]/g," ").replace(/सव्वा तीन/g,"3.25").replace(/साडे सहा/g,"6.5")
+            .replace(/साडे चार/g,"4.5").replace(/(\d)\s*(बाय|by|x|×|गुणिले|\*)\s*(\d)/g,"$1 x $3").replace(/\s+/g," ") + " ";
+    TYPES.forEach(function(T){ T.w.forEach(function(w){ if(t.indexOf(w) >= 0) d.type = T.v; }); });
+    if(/सह्याद्री|सहयाद्री|sahyadri|sghc/.test(t)) d.company = "Sahyadri";
+    if(/किसान|kisan/.test(t)) d.company = "Kisan";
+    if(/\bnhb\b|एनएचबी|एन एच बी/.test(t)) d.scheme = "NHB";
+    if(/जैन|jain/.test(t)) d.brand = "Jain";
+    if(/सोना|sona/.test(t)) d.brand = "Sona";
+    if(/गॅलो|गॅल्वो|galo|galvo/.test(t)) d.profile = "Galo";
+    else if(/\bgi\b|जीआय|जी आय/.test(t)) d.profile = "GI";
+    else if(/अॅल्युमिनियम|अल्युमिनियम|ॲल्युमिनियम|aluminium|aluminum/.test(t)) d.profile = "Aluminium";
+    var mob = t.replace(/(\d)\s+(?=\d)/g,"$1").match(/\b[6-9]\d{9}\b/); if(mob) d.mobile = mob[0];
+    var wl = t.match(/(\d+(?:\.\d+)?) x (\d+(?:\.\d+)?)/);
+    if(wl){ d.width = wl[1]; d.length = wl[2]; d.total = null; }
+    var nums = (t.replace(/\b[6-9]\d{9}\b/g," ").replace(/(\d+(?:\.\d+)?) x (\d+(?:\.\d+)?)/g," ").match(/\d+(?:\.\d+)?/g) || []);
+    nums.forEach(function(n){
+      var v = parseFloat(n);
+      if(["3.25","4","5","6.5"].indexOf(String(v)) >= 0 && v < 10) d.height = String(v);
+      else if(v >= 100 && !wl) d.total = String(Math.round(v));
+    });
+    // उरलेले शब्द = नाव / गाव
+    var words = raw.replace(/[,|।!?]/g," ").split(/\s+/).filter(Boolean).filter(function(w){
+      var lw = digits(w).toLowerCase();
+      if(/\d/.test(lw)) return false;
+      if(DROP.indexOf(lw) >= 0) return false;
+      for(var i = 0; i < TYPES.length; i++) for(var j = 0; j < TYPES[i].w.length; j++) if(TYPES[i].w[j].indexOf(lw) >= 0 && lw.length > 2) return false;
+      if(/सह्याद्री|सहयाद्री|sahyadri|किसान|kisan|nhb|एनएचबी|जैन|jain|सोना|sona|गॅलो|galo|^gi$|जीआय|अॅल्युमिनियम|अल्युमिनियम|aluminium|पॉली|हाऊस|poly/.test(lw)) return false;
+      return true;
+    });
+    // "पिंपळसचे राम पाटील" → गाव शब्दाला चे/च्या/चा/ची लागलेले
+    var rest = [];
+    words.forEach(function(w){
+      var m = w.match(/^(.+?)(चे|च्या|चा|ची|चं|मधील|मधले)$/);
+      if(m && m[1].length > 2 && !d.village) d.village = m[1]; else rest.push(w);
+    });
+    if(rest.length) d.rest = rest;
+    return d;
+  }
+
+  /* ---- Quotation फ्रेममधील फॉर्म ---- */
+  function frame(){ var f = window.__vcFrame && window.__vcFrame("quotation"); return f && f.contentDocument && f.contentDocument.body ? f : null; }
+  function txt(el){ return String(el.textContent || "").replace(/\s+/g," ").trim().toLowerCase(); }
+  function findLabel(doc, label){
+    label = label.toLowerCase();
+    var all = doc.querySelectorAll("label,legend,span,div,p,b,strong,h2,h3,h4,dt,th,td");
+    for(var i = 0; i < all.length; i++){
+      var el = all[i];
+      if(el.children.length > 2) continue;
+      var x = txt(el);
+      if(x === label || (label.length > 6 && x.indexOf(label) === 0 && x.length < label.length + 25)) return el;
+    }
+    return null;
+  }
+  function after(a, b){ return !!(a.compareDocumentPosition(b) & 4); }
+  function inputAfter(doc, label){
+    var l = findLabel(doc, label); if(!l) return null;
+    var ins = doc.querySelectorAll("input:not([type=hidden]):not([type=button]):not([type=checkbox]):not([type=radio]),textarea");
+    for(var i = 0; i < ins.length; i++) if(after(l, ins[i])) return ins[i];
+    return null;
+  }
+  function setVal(f, input, v){
+    if(!input) return false;
+    var W = f.contentWindow;
+    var proto = input.tagName === "TEXTAREA" ? W.HTMLTextAreaElement.prototype : W.HTMLInputElement.prototype;
+    try{ Object.getOwnPropertyDescriptor(proto, "value").set.call(input, v); }catch(e){ input.value = v; }
+    ["input","change"].forEach(function(n){ input.dispatchEvent(new W.Event(n, { bubbles:true })); });
+    try{ input.dispatchEvent(new W.Event("blur")); }catch(e){}
+    return true;
+  }
+  function clickAfter(doc, label, optText){
+    var l = findLabel(doc, label); if(!l) return false;
+    optText = optText.toLowerCase();
+    var els = doc.querySelectorAll("button,[role=button],[role=radio],[role=tab],label,a,div,span");
+    for(var i = 0; i < els.length; i++){
+      var el = els[i];
+      if(!after(l, el) || el.children.length > 2) continue;
+      var x = txt(el);
+      if(x === optText || x.indexOf(optText) === 0 && x.length < optText.length + 4){ el.click(); return true; }
+    }
+    return false;
+  }
+  function clickText(doc, text){
+    var els = doc.querySelectorAll("button,[role=button],a");
+    for(var i = 0; i < els.length; i++) if(txt(els[i]) === text.toLowerCase()){ els[i].click(); return true; }
+    return false;
+  }
+  function villageMatch(input, v){
+    var opts = [];
+    try{ if(input && input.list) opts = [].map.call(input.list.options, function(o){ return o.value; }); }catch(e){}
+    if(!opts.length) return null;
+    var sk = skel(tl(v));
+    for(var i = 0; i < opts.length; i++) if(skel(opts[i]) === sk) return opts[i];
+    for(var j = 0; j < opts.length; j++){ var o = skel(opts[j]); if(sk.length > 3 && (o.indexOf(sk) === 0 || sk.indexOf(o) === 0)) return opts[j]; }
+    return null;
+  }
+  function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+  function waitForm(){
+    var tries = 0;
+    return new Promise(function(res, rej){
+      (function loop(){
+        var f = frame();
+        if(f && findLabel(f.contentDocument, "Customer Name")) return res(f);
+        if(++tries > 60) return rej(new Error("form"));
+        setTimeout(loop, 300);
+      })();
+    });
+  }
+
+  /* ---- भरलेल्या माहितीचा सारांश / पुढचा प्रश्न ---- */
+  function summary(d){
+    var p = [];
+    if(d.name) p.push(d.name);
+    if(d.village) p.push(d.village);
+    if(d.company) p.push(d.company === "Kisan" ? "किसान" : "सह्याद्री");
+    if(d.scheme) p.push(d.scheme);
+    p.push(d.type + (d.height ? " " + d.height + " मीटर" : ""));
+    p.push(d.width ? d.width + " × " + d.length + " मीटर" : d.total + " चौ.मी.");
+    if(d.brand) p.push(d.brand === "Jain" ? "जैन" : "सोना");
+    if(d.profile) p.push(d.profile);
+    if(d.mobile) p.push("मो. " + d.mobile);
+    return p.join(", ");
+  }
+  function next(){
+    var d = st.d, U = UI();
+    if(d.rest && !d.name){
+      var r = d.rest.slice();
+      if(!d.village && r.length >= 3){ d.village = r.pop(); }   // "राम पाटील पिंपळस" → शेवटचा शब्द गाव (Quotation मधील यादीशी तपासले जाईल)
+      d.name = r.join(" "); d.rest = null;
+    }
+    if(!d.name){ st.step = "ask-name"; U.choices([]); U.say("शेतकऱ्याचं नाव काय?"); return; }
+    if(!d.type){ st.step = "ask-type"; U.say("कोणता प्रकार? FTSNH, RTSNH की पॉलीहाऊस?");
+      U.choices(TYPES.map(function(T){ return { label:T.v, go:function(){ answer(T.v); } }; })); return; }
+    if(d.height && HEIGHT_OK[d.type].indexOf(d.height) < 0) d.height = null;
+    if(d.type === "Polyhouse") d.height = "6.5";
+    if(!d.width && !d.total){ st.step = "ask-size"; U.choices([]); U.say("साईज किती? उदा. 2080 चौरस मीटर, किंवा 40 बाय 52"); return; }
+    st.step = "confirm";
+    U.say(summary(d) + " — Quotation मध्ये भरू का?");
+    U.choices([{ label:"हो, भरा", go:function(){ answer("हो"); } }, { label:"नाही", go:function(){ answer("नाही"); } }]);
+  }
+  function answer(text){ handle(text, UI().norm(text)); }
+
+  function isYes(t){ var U = UI(); for(var i = 0; i < U.YES.length; i++) if(U.hasWord(t, U.YES[i])) return true; return false; }
+  function isNo(t){ var U = UI(); for(var i = 0; i < U.NO.length; i++) if(U.hasWord(t, U.NO[i])) return true; return false; }
+
+  function handle(heard, t){
+    var U = UI(); if(!U) return false;
+    var isQ0 = Q_WORDS.some(function(w){ return t.indexOf(w) >= 0; }), make0 = MAKE.some(function(w){ return t.indexOf(w) >= 0; });
+    if(st && isQ0 && make0) st = null;             // नवीन पूर्ण आज्ञा → नव्याने सुरुवात
+    if(st){
+      U.clearPending();
+      if(isNo(t) && (st.step !== "ask-name" || U.NO.indexOf(t.trim()) >= 0)){ st = null; U.choices([]); U.say("ठीक आहे, रद्द केलं."); U.log(heard, "quote-cancel"); return true; }
+      if(st.step === "confirm"){
+        if(isYes(t)){ var d = st.d; st = null; fill(d, heard); return true; }
+        parse(heard, st.d); next(); return true;     // बदल सांगितला ("साईज 3016") तर तो घेतो
+      }
+      if(st.step === "ask-name"){ var p = parse(heard, {}); ["type","height","total","width","length","company","village","mobile"].forEach(function(k){ if(p[k] && !st.d[k]) st.d[k] = p[k]; });
+        st.d.name = (p.rest || []).join(" ") || heard; next(); return true; }
+      parse(heard, st.d); next(); return true;
+    }
+    var isQ = Q_WORDS.some(function(w){ return t.indexOf(w) >= 0; });
+    if(!isQ) return false;
+    var d = parse(heard, {});
+    var hasData = d.type || d.total || d.width || (d.rest && d.rest.length) || d.village;
+    var make = MAKE.some(function(w){ return t.indexOf(w) >= 0; });
+    if(!hasData && !make) return false;          // "कोटेशन उघड" → फक्त App उघडणे
+    st = { step:"", d:d };
+    U.log(heard, "quote-start");
+    next();
+    return true;
+  }
+
+  function fill(d, heard){
+    var U = UI();
+    U.choices([]); U.say("Quotation भरत आहे…"); U.log(heard, "quote-fill:" + JSON.stringify(d));
+    var cur = frame();
+    var shown = cur && cur.style.display !== "none" && document.body.classList.contains("inapp");
+    if(!shown && window.__vcOpen) window.__vcOpen("quotation");
+    waitForm().then(function(f){
+      var doc = f.contentDocument, miss = [];
+      clickText(doc, "New quotation");               // आधीचा उघडलेला Quotation बदलू नये म्हणून नवीन फॉर्म
+      return wait(500).then(function(){
+        doc = f.contentDocument;
+        if(d.scheme) clickAfter(doc, "Scheme", "NHB");
+        if(d.company) clickAfter(doc, "Company", d.company === "Kisan" ? "Kisan Agro" : "Sahyadri Green House");
+        return wait(250);
+      }).then(function(){
+        doc = f.contentDocument;
+        var nameIn = inputAfter(doc, "Customer Name");
+        if(!setVal(f, nameIn, tl(d.name))) miss.push("नाव");
+        if(d.mobile && !setVal(f, inputAfter(doc, "Mobile No."), d.mobile)) miss.push("मोबाईल");
+        if(d.village){
+          var vin = inputAfter(doc, "Village");
+          var vm = villageMatch(vin, d.village);
+          if(!setVal(f, vin, vm || tl(d.village))) miss.push("गाव");
+          else if(!vm) miss.push("गाव (स्पेलिंग तपासा)");
+        }
+        if(!clickAfter(doc, "Type", d.type)) miss.push("प्रकार");
+        return wait(350);
+      }).then(function(){
+        doc = f.contentDocument;
+        if(d.height && !clickAfter(doc, "Height", d.height + " mt")) miss.push("उंची");
+        if(d.brand) clickAfter(doc, "Drip / Fogger / Control Head Brand", d.brand === "Jain" ? "Jain Irrigation" : "Sona Poly Plast");
+        if(d.profile) clickAfter(doc, "Profile", d.profile);
+        return wait(300);
+      }).then(function(){
+        doc = f.contentDocument;
+        if(d.width){
+          if(!setVal(f, inputAfter(doc, "Width (Mtr)"), d.width) || !setVal(f, inputAfter(doc, "Length (Mtr)"), d.length)) miss.push("साईज");
+        } else if(d.total){
+          if(!clickAfter(doc, "Total Sq. Mtr.", d.total) && !setVal(f, inputAfter(doc, "Total Sq. Mtr."), d.total)) miss.push("साईज");
+        }
+        try{ var sv = [].filter.call(doc.querySelectorAll("button"), function(b){ return txt(b) === "save quotation"; })[0];
+             if(sv) sv.scrollIntoView({ behavior:"smooth", block:"center" }); }catch(e){}
+        if(miss.length){ U.say("भरलं, पण हे भरता आलं नाही: " + miss.join(", ") + ". ते हाताने भरा, सगळं तपासा आणि Save quotation दाबा."); }
+        else { U.say("भरलं. सगळं तपासा आणि मग Save quotation दाबा."); setTimeout(function(){ U.close(); }, 2500); }
+      });
+    }).catch(function(){ U.say("Quotation फॉर्म उघडला नाही. Quotation उघडून पुन्हा सांगा."); });
+  }
+
+  window.__vcQuote = { handle:handle, busy:function(){ return !!st; }, _parse:parse, _tl:tl, _skel:skel };
+})();
+</script>
+<script>
+/* ===== आवाज आज्ञा — Phase 2: बोलून प्रस्ताव (नवीन शेतकरी) भरणे =====
+   उदा.: "राम पाटील पिंपळस शेडनेट फ्लॅट 4 मीटर 40 बाय 52 नानासाहेब प्रस्ताव बनव"
+   - गाव संपूर्ण महाराष्ट्राच्या यादीतून शोधतो; एकाच नावाची 2 गावे असतील तर तालुका विचारतो.
+   - नाव / गाव राहिले तर विचारतो; भरण्याआधी "भरू का?" विचारतो. Save & पुढे कर्मचाऱ्याने स्वतः दाबायचे. */
+(function(){
+  var UI = function(){ return window.__vcUI; };
+  var Qm = function(){ return window.__vcQuote; };
+  var st = null;
+  var P_WORDS = ["प्रस्ताव","प्रस्तावा","proposal","prastav","शेतकरी जोड","नवीन शेतकरी","शेतकरी भर","शेतकऱ्याची माहिती"];
+  var MAKE = ["बनव","बनवा","तयार","नवीन","नवे","new","make","create","भर","भरा","जोड","add"];
+  var DROP = ["प्रस्ताव","प्रस्तावा","proposal","prastav","बनव","बनवा","तयार","कर","करा","नवीन","नवे","new","make","create","भर","भरा","जोड","add",
+    "शेतकरी","शेतकऱ्याचा","शेतकऱ्याची","साठी","चे","ची","चा","चं","च्या","गाव","तालुका","ता","जिल्हा","जि","मीटर","मिटर","meter","mt","चौरस","चौ","sq",
+    "उंची","साईज","साइज","बाय","by","x","×","गुणिले","मोबाईल","मोबाइल","mobile","नंबर","number","नं","आधार","गट","सर्वे","योजना","स्कीम","scheme",
+    "शेडनेट","शेडनेटगृह","shade","net","हरितगृह","पॉलीहाऊस","पॉलिहाऊस","polyhouse","हाऊस","house","फ्लॅट","flat","राउंड","राऊंड","round","ftsh","rtsh","ftsnh","rtsnh",
+    "ovph","ccph","एमआयडीएच","midh","आरकेव्हीवाय","rkvy","नानासाहेब","नानाजी","पोकरा","pocra","देशमुख","टाईप","type","रुंदी","लांबी","आणि","and","for","एकूण"];
+
+  function digits(t){ return String(t).replace(/[०-९]/g, function(c){ return "0123456789"["०१२३४५६७८९".indexOf(c)]; }); }
+  function sk(x){ var q = Qm(); return q ? q._skel(q._tl(x)) : String(x); }
+
+  function parse(raw, d){
+    d = d || {};
+    var t = " " + digits(raw).toLowerCase().replace(/[,|।!?]/g," ").replace(/सव्वा तीन/g,"3.25")
+            .replace(/(\d)\s*(बाय|by|x|×|गुणिले|\*)\s*(\d)/g,"$1 x $3").replace(/\s+/g," ") + " ";
+    if(/शेडनेट|shade ?net|शेड नेट/.test(t)) d.component = "शेडनेटगृह";
+    if(/हरितगृह|पॉलीहाऊस|पॉलिहाऊस|पॉली हाऊस|polyhouse|poly house|ovph|ccph|ओव्हीपीएच|सीसीपीएच/.test(t)) d.component = "हरितगृह";
+    if(/फ्लॅट|flat|ftsh|ftsnh|एफटीएस/.test(t)){ d.project = "FTSH"; d.component = "शेडनेटगृह"; }
+    if(/राउंड|राऊंड|round|rtsh|rtsnh|आरटीएस/.test(t)){ d.project = "RTSH"; d.component = "शेडनेटगृह"; }
+    if(/ccph|सीसीपीएच|क्लायमेट|climate/.test(t)){ d.project = "CCPH"; d.component = "हरितगृह"; }
+    else if(d.component === "हरितगृह" && !d.project) d.project = "OVPH";
+    if(/नानासाहेब|नानाजी|पोकरा|pocra|ndksp|संजीवनी/.test(t)) d.scheme = "नानासाहेब देशमुख कृषी संजीवनी";
+    if(/\bmidh\b|एमआयडीएच|एम आय डी एच/.test(t)) d.scheme = "MIDH";
+    if(/\brkvy\b|आरकेव्हीवाय|आर के व्ही वाय/.test(t)) d.scheme = "RKVY";
+    var joined = t.replace(/(\d)\s+(?=\d)/g,"$1");
+    var aad = joined.match(/\b\d{12}\b/); if(aad) d.aadhaar = aad[0];
+    var mob = joined.replace(/\b\d{12}\b/g," ").match(/\b[6-9]\d{9}\b/); if(mob) d.mobile = mob[0];
+    var gat = t.match(/(?:गट|सर्वे|gat|survey)\s*(?:नं|नंबर|क्रमांक|no|number)?\.?\s*(\d+[\/\-]?\w*)/); if(gat) d.gat = gat[1];
+    var wl = t.match(/(\d+(?:\.\d+)?) x (\d+(?:\.\d+)?)/);
+    if(wl){ d.width = wl[1]; d.length = wl[2]; d.area = null; }
+    var rest = t.replace(/\b\d{12}\b/g," ").replace(/\b[6-9]\d{9}\b/g," ").replace(/(\d+(?:\.\d+)?) x (\d+(?:\.\d+)?)/g," ");
+    if(gat) rest = rest.replace(gat[0], " ");
+    (rest.match(/\d+(?:\.\d+)?/g) || []).forEach(function(n){
+      var v = parseFloat(n);
+      if([3.25, 4, 5].indexOf(v) >= 0) d.height = String(v);
+      else if(v >= 100 && !wl) d.area = String(v);
+    });
+    var words = raw.replace(/[,|।!?]/g," ").split(/\s+/).filter(Boolean).filter(function(w){
+      var lw = digits(w).toLowerCase().replace(/\.$/,"");
+      return !/\d/.test(lw) && DROP.indexOf(lw) < 0;
+    });
+    var left = [];
+    words.forEach(function(w){
+      var m = w.match(/^(.+?)(चे|च्या|चा|ची|चं|मधील|मधले|येथील)$/);
+      if(m && m[1].length > 2 && !d.villageWord) d.villageWord = m[1]; else left.push(w);
+    });
+    d.words = (d.words || []).concat(left);
+    return d;
+  }
+
+  /* ---- प्रस्ताव App मधील महाराष्ट्र गाव यादी ---- */
+  function pf(){ var f = window.__vcFrame && window.__vcFrame("prastav"); return f && f.contentWindow ? f : null; }
+  function data(){
+    var f = pf(); if(!f) return null;
+    try{ var W = f.contentWindow; return { D:W.eval("MAHA_DISTRICTS"), T:W.eval("MAHA_SUBDISTRICTS"), V:W.eval("MAHA_VILLAGES") }; }catch(e){ return null; }
+  }
+  function findVillages(word, talukaHint){
+    var g = data(); if(!g) return [];
+    var w = String(word).trim(), s1 = sk(w), out = [];
+    g.V.forEach(function(r){ if(r[2] === w) out.push(r); });
+    if(!out.length && s1.length >= 3) g.V.forEach(function(r){ if(sk(r[2]) === s1) out.push(r); });
+    var rows = out.map(function(r){
+      var tk = g.T.filter(function(x){ return x[0] === r[1]; })[0] || [];
+      var ds = g.D.filter(function(x){ return x[0] === tk[1]; })[0] || [];
+      return { v:r[0], vn:r[2], t:tk[0], tn:tk[2] || "", d:ds[0], dn:ds[1] || "" };
+    });
+    if(talukaHint && rows.length > 1){
+      var h = sk(talukaHint);
+      var f2 = rows.filter(function(x){ return sk(x.tn) === h || sk(x.dn) === h; });
+      if(f2.length) rows = f2;
+    }
+    return rows;
+  }
+  // उरलेल्या शब्दांतून गाव ओळखणे (यादीत असलेला शब्द = गाव, बाकी नाव)
+  function splitNameVillage(d){
+    if(d.loc || !d.words) return;
+    var ws = d.words.slice(), found = null, idx = -1, hint = null;
+    if(d.villageWord){ found = findVillages(d.villageWord); idx = -2; }
+    // तालुका/जिल्हा शब्द ओळखणे (उदा. "राहाता", "निफाड")
+    var g = data();
+    if(g) ws.forEach(function(w, i){ var s1 = sk(w); if(s1.length >= 3 && g.T.some(function(x){ return sk(x[2]) === s1; })) hint = hint || { w:w, i:i }; });
+    if(idx !== -2){
+      for(var i = ws.length - 1; i >= 0 && i >= ws.length - 3; i--){
+        if(hint && hint.i === i) continue;
+        var r = findVillages(ws[i], hint && hint.w);
+        if(r.length){ found = r; idx = i; break; }
+      }
+    } else if(hint && found && found.length > 1){
+      found = findVillages(d.villageWord, hint.w);
+    }
+    if(hint) ws.splice(hint.i, 1), idx > hint.i && idx--;
+    if(idx >= 0) ws.splice(idx, 1);
+    if(found && found.length) d.locChoices = found;
+    if(ws.length && !d.name) d.name = ws.join(" ");
+    d.words = null;
+  }
+
+  function summary(d){
+    var p = [d.name];
+    if(d.loc) p.push(d.loc.vn + " (ता. " + d.loc.tn + ", जि. " + d.loc.dn + ")");
+    if(d.scheme) p.push(d.scheme === "MIDH" || d.scheme === "RKVY" ? d.scheme : "नानाजी देशमुख (पोकरा)");
+    if(d.component) p.push(d.component + (d.project ? " " + d.project : "") + (d.height ? " " + d.height + " मी" : ""));
+    if(d.width) p.push(d.width + " × " + d.length + " मी"); else if(d.area) p.push(d.area + " चौ.मी.");
+    if(d.gat) p.push("गट नं. " + d.gat);
+    if(d.mobile) p.push("मो. " + d.mobile);
+    if(d.aadhaar) p.push("आधार ****" + d.aadhaar.slice(-4));
+    return p.join(", ");
+  }
+  function next(){
+    var d = st.d, U = UI();
+    splitNameVillage(d);
+    if(!d.name){ st.step = "ask-name"; U.choices([]); U.say("शेतकऱ्याचं पूर्ण नाव काय?"); return; }
+    if(!d.loc && d.locChoices){
+      if(d.locChoices.length === 1){ d.loc = d.locChoices[0]; }
+      else if(d.locChoices.length <= 4){
+        st.step = "ask-loc"; var c = d.locChoices;
+        U.say(c[0].vn + " नावाची " + c.length + " गावं आहेत, कोणतं? " + c.map(function(x, i){ return (i + 1) + ") " + x.vn + " (ता. " + x.tn + ")"; }).join(", "));
+        U.choices(c.map(function(x, i){ return { label:x.vn + " (ता. " + x.tn + ", जि. " + x.dn + ")", go:function(){ d.loc = x; d.locChoices = null; next(); } }; }));
+        return;
+      } else { st.step = "ask-taluka"; U.choices([]); U.say(d.locChoices[0].vn + " नावाची बरीच गावं आहेत. तालुका कोणता?"); return; }
+    }
+    if(!d.loc && !d.skipLoc){ st.step = "ask-village"; U.say("गाव कोणतं? (गाव नको असेल तर \"पुढे\" म्हणा)");
+      U.choices([{ label:"गाव नंतर भरतो", go:function(){ d.skipLoc = true; next(); } }]); return; }
+    if(d.height && d.project){ var ok = { FTSH:["3.25","4"], RTSH:["4","5"] }[d.project]; if(!ok || ok.indexOf(d.height) < 0) d.height = null; }
+    st.step = "confirm";
+    U.say(summary(d) + " — प्रस्तावात भरू का?");
+    U.choices([{ label:"हो, भरा", go:function(){ handle("हो", " हो "); } }, { label:"नाही", go:function(){ handle("नाही", " नाही "); } }]);
+  }
+  function isWord(t, list){ for(var i = 0; i < list.length; i++) if(t.indexOf(" " + list[i] + " ") >= 0) return true; return false; }
+
+  function handle(heard, t){
+    var U = UI(); if(!U) return false;
+    var isP = P_WORDS.some(function(w){ return t.indexOf(w) >= 0; }), make = MAKE.some(function(w){ return t.indexOf(w) >= 0; });
+    if(st && isP && make) st = null;
+    if(st){
+      U.clearPending();
+      if(isWord(t, U.NO) && (st.step !== "ask-name" || U.NO.indexOf(t.trim()) >= 0)){ st = null; U.choices([]); U.say("ठीक आहे, रद्द केलं."); U.log(heard, "prop-cancel"); return true; }
+      var d = st.d;
+      if(st.step === "confirm"){ if(isWord(t, U.YES)){ st = null; fill(d, heard); return true; } parse(heard, d); d.words = null; next(); return true; }
+      if(st.step === "ask-name"){ var p = parse(heard, {}); ["component","project","height","width","length","area","scheme","mobile","aadhaar","gat"].forEach(function(k){ if(p[k] && !d[k]) d[k] = p[k]; });
+        d.name = (p.words || []).join(" ") || heard; next(); return true; }
+      if(st.step === "ask-loc"){
+        var n = { "1":0,"एक":0,"पहिलं":0,"पहिले":0,"पहिला":0,"2":1,"दोन":1,"दुसरं":1,"दुसरे":1,"दुसरा":1,"3":2,"तीन":2,"तिसरं":2,"4":3,"चार":3 }, dt = digits(t);
+        for(var k in n) if(dt.indexOf(" " + k + " ") >= 0 && d.locChoices[n[k]]){ d.loc = d.locChoices[n[k]]; d.locChoices = null; next(); return true; }
+        var h = d.locChoices.filter(function(x){ return heard.split(/\s+/).some(function(w){ return sk(w) === sk(x.tn) || sk(w) === sk(x.dn); }); });
+        if(h.length === 1){ d.loc = h[0]; d.locChoices = null; next(); return true; }
+        U.say("समजलं नाही. क्रमांक सांगा, किंवा खालून निवडा."); return true;
+      }
+      if(st.step === "ask-taluka"){
+        var r = findVillages(d.locChoices[0].vn, heard.trim());
+        if(r.length && r.length < d.locChoices.length){ d.locChoices = r; } else { U.say("तो तालुका सापडला नाही. पुन्हा सांगा."); return true; }
+        next(); return true;
+      }
+      if(st.step === "ask-village"){
+        if(/पुढे|नंतर|skip|नको/.test(t)){ d.skipLoc = true; next(); return true; }
+        var ws = heard.split(/\s+/).filter(Boolean), vw = ws[0], th = ws[1];
+        var rr = findVillages(vw, th); if(!rr.length && ws.length > 1) rr = findVillages(ws.join(" "));
+        if(!rr.length){ U.say("\"" + heard + "\" हे गाव यादीत सापडलं नाही. पुन्हा सांगा, किंवा \"पुढे\" म्हणा."); return true; }
+        d.locChoices = rr; next(); return true;
+      }
+      parse(heard, d); next(); return true;
+    }
+    if(!isP) return false;
+    var d0 = parse(heard, {});
+    var hasData = d0.component || d0.area || d0.width || (d0.words && d0.words.length) || d0.villageWord;
+    if(!hasData && !make) return false;            // "प्रस्ताव उघड" → फक्त App उघडणे
+    st = { step:"", d:d0 };
+    U.log(heard, "prop-start");
+    next();
+    return true;
+  }
+
+  function setSel(W, el, v){
+    if(!el) return false;
+    var ok = [].some.call(el.options || [], function(o){ return o.value === v; });
+    if(!ok) return false;
+    el.value = v; el.dispatchEvent(new W.Event("change", { bubbles:true })); return true;
+  }
+  function setIn(W, el, v){
+    if(!el) return false;
+    try{ Object.getOwnPropertyDescriptor(W.HTMLInputElement.prototype, "value").set.call(el, v); }catch(e){ el.value = v; }
+    el.dispatchEvent(new W.Event("input", { bubbles:true })); el.dispatchEvent(new W.Event("change", { bubbles:true })); return true;
+  }
+  function fill(d, heard){
+    var U = UI(); U.choices([]); U.say("प्रस्ताव भरत आहे…");
+    U.log(heard, "prop-fill:" + JSON.stringify({ name:d.name, v:d.loc && d.loc.vn, c:d.component, p:d.project }));
+    if(window.__vcOpen) window.__vcOpen("prastav");
+    setTimeout(function(){
+      var f = pf(); if(!f){ U.say("प्रस्ताव App उघडलं नाही. पुन्हा प्रयत्न करा."); return; }
+      var W = f.contentWindow, doc = f.contentDocument, $ = function(id){ return doc.getElementById(id); }, miss = [];
+      try{ W.eval("newFarmer()"); }catch(e){ miss.push("नवीन शेतकरी फॉर्म"); }
+      setTimeout(function(){
+        if(!setIn(W, $("name"), d.name)) miss.push("नाव");
+        if(d.loc){
+          if(!(setSel(W, $("district"), d.loc.d) && setSel(W, $("taluka"), d.loc.t) && setSel(W, $("village"), d.loc.v))) miss.push("गाव");
+        }
+        if(d.scheme && !setSel(W, $("schemeType"), d.scheme)) miss.push("योजना");
+        if(d.component){
+          if(!setSel(W, $("component"), d.component)) miss.push("घटक");
+          else if(d.project){
+            if(!setSel(W, $("project"), d.project)) miss.push("प्रकल्प");
+            else if(d.height){
+              var hs = $("heightSelect"), hv = null;
+              [].forEach.call(hs ? hs.options : [], function(o){ if(parseFloat(o.value) === parseFloat(d.height)) hv = o.value; });
+              if(!hv || !setSel(W, hs, hv)) miss.push("उंची");
+            }
+          }
+        }
+        if(d.width){ setIn(W, $("length"), d.length); setIn(W, $("width"), d.width); }
+        else if(d.area) setIn(W, $("area"), d.area);
+        if(d.gat) setIn(W, $("gat"), d.gat);
+        if(d.mobile) setIn(W, $("mobile"), d.mobile);
+        if(d.aadhaar) setIn(W, $("aadhaar"), d.aadhaar);
+        try{ $("saveNextBtn").scrollIntoView({ behavior:"smooth", block:"center" }); }catch(e){}
+        if(miss.length) U.say("भरलं, पण हे भरता आलं नाही: " + miss.join(", ") + ". ते हाताने भरा, तपासा आणि \"Save & पुढे\" दाबा.");
+        else { U.say("भरलं. बाकी माहिती (प्रवर्ग, पूर्वसंमती…) भरा, तपासा आणि \"Save & पुढे\" दाबा."); setTimeout(function(){ U.close(); }, 3000); }
+      }, 400);
+    }, 600);
+  }
+
+  window.__vcProp = { handle:handle, busy:function(){ return !!st; }, _parse:parse, _find:findVillages };
 })();
 </script>
 </body>
