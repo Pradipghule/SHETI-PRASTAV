@@ -118,6 +118,7 @@
   #vcFab{position:fixed;right:18px;bottom:calc(20px + env(safe-area-inset-bottom,0px));width:58px;height:58px;border-radius:50%;border:0;background:var(--g2);color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer;z-index:15;display:none;align-items:center;justify-content:center}
   #vcFab svg{width:26px;height:26px}
   body:not(.login):not(.inapp) #vcFab{display:flex}
+  body:not(.login):not(.inapp) #home{padding-bottom:calc(100px + env(safe-area-inset-bottom,0px))}
   #vcBarBtn{display:none !important}
   body.inapp #vcBarBtn{display:inline-flex !important;align-items:center;gap:4px}
   #vcPanel{position:fixed;inset:0;background:rgba(10,30,15,.55);z-index:30;display:flex;align-items:flex-end;justify-content:center;padding:12px}
@@ -563,11 +564,15 @@
     };
     rec.onerror = function(e){
       var m = { "not-allowed":"माइकची परवानगी नाही — Browser मध्ये Microphone Allow करा.",
-                "service-not-allowed":"माइकची परवानगी नाही — Browser मध्ये Microphone Allow करा.",
+                "service-not-allowed":"आवाज ओळख सेवा बंद आहे — iPhone वर Siri / Dictation चालू करा.",
                 "no-speech":"काहीच ऐकू आलं नाही. पुन्हा माइक दाबा.",
                 "network":"Internet नाही — आवाज ओळखण्यासाठी Internet लागतं. खाली लिहून आज्ञा द्या.",
                 "audio-capture":"माइक सापडला नाही — माइक जोडलेला आहे का ते तपासा." };
-      $("vcStatus").textContent = m[e.error] || ("आवाज ओळख अडचण: " + e.error);
+      $("vcStatus").textContent = (m[e.error] || "आवाज ओळख अडचण") + " [" + e.error + "]";
+      if(e.error !== "no-speech" && e.error !== "aborted"){
+        $("vcStatus").textContent += " — खालच्या जागेत दाबा आणि कीबोर्डवरचा माइक दाबून बोला.";
+        try{ $("vcText").focus(); }catch(x){}
+      }
     };
     rec.onend = function(){
       listening = false; $("vcMicBig").classList.remove("on");
@@ -593,7 +598,13 @@
   $("vcMicBig").onclick = startListen;
   $("vcClose").onclick = closePanel;
   $("vcPanel").addEventListener("click", function(e){ if(e.target === $("vcPanel")) closePanel(); });
-  $("vcForm").onsubmit = function(e){ e.preventDefault(); var v = $("vcText").value; $("vcText").value = ""; handle(v); };
+  /* कीबोर्डच्या माइकने (Dictation) बोलल्यावर 2.5 सेकंद थांबले की आपोआप आज्ञा चालवतो */
+  var vcT = null;
+  $("vcText").addEventListener("input", function(){
+    clearTimeout(vcT);
+    vcT = setTimeout(function(){ var v = $("vcText").value.trim(); if(v){ $("vcText").value = ""; handle(v); } }, 2500);
+  });
+  $("vcForm").onsubmit = function(e){ e.preventDefault(); clearTimeout(vcT); var v = $("vcText").value; $("vcText").value = ""; handle(v); };
   document.addEventListener("keydown", function(e){ if(e.key === "Escape" && !$("vcPanel").hidden) closePanel(); });
   try{ if(window.speechSynthesis) speechSynthesis.getVoices(); }catch(e){}
 })();
