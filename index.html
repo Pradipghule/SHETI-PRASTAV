@@ -552,9 +552,11 @@
     choices(top.map(function(a){ return { label:nameOf(a), go:function(){ openApp(a, heard + " → " + nameOf(a)); } }; }));
   }
 
-  function noWeb(){ try{ return !SR || localStorage.getItem("vcNoWeb") === "1"; }catch(e){ return !SR; } }
+  var IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  function noWeb(){ if(IOS) return true; try{ return !SR || localStorage.getItem("vcNoWeb") === "1"; }catch(e){ return !SR; } }
   var KB_MSG = "खालच्या जागेत दाबा आणि कीबोर्डवरचा माइक दाबून बोला. बोलून थांबलात की आज्ञा आपोआप चालेल.";
   function startListen(){
+    if(noWeb() && window.__vcAI && window.__vcAI.canRecord()){ window.__vcAI.toggleRecord(); return; }
     if(SR && noWeb()){ $("vcStatus").textContent = KB_MSG; try{ $("vcText").focus(); }catch(e){} return; }
     if(!SR){ $("vcStatus").textContent = "या Browser मध्ये आवाज ओळख नाही — खाली लिहून आज्ञा द्या."; $("vcText").focus(); return; }
     if(listening){ try{ rec.stop(); }catch(e){} return; }
@@ -599,6 +601,7 @@
 
   function openPanel(){
     $("vcPanel").hidden = false; $("vcHeard").textContent = ""; $("vcReply").textContent = ""; choices([]); pending = null;
+    if(noWeb() && window.__vcAI && window.__vcAI.canRecord()){ window.__vcAI.toggleRecord(); return; }
     if(noWeb()){ $("vcStatus").textContent = KB_MSG; try{ $("vcText").focus(); }catch(e){} return; }
     $("vcStatus").textContent = "माइक दाबा आणि बोला";
     startListen();
@@ -606,11 +609,14 @@
   function closePanel(){
     $("vcPanel").hidden = true; pending = null;
     try{ if(rec && listening) rec.abort(); }catch(e){}
+    try{ if(window.__vcAI) window.__vcAI.cancelRecord(); }catch(e){}
     try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
   }
 
   window.__vcUI = { say:say, choices:choices, log:log, close:closePanel, norm:norm, has:has, hasWord:hasWord,
-    clearPending:function(){ pending = null; }, YES:YES, NO:NO, openApp:openApp, goHome:goHome };
+    clearPending:function(){ pending = null; }, YES:YES, NO:NO, openApp:openApp, goHome:goHome,
+    hasPending:function(){ return !!pending; },
+    handleText:function(x){ window.__vcNoAI = true; try{ handle(x); } finally{ window.__vcNoAI = false; } } };
   $("vcFab").onclick = openPanel;
   $("vcBarBtn").onclick = openPanel;
   $("vcMicBig").onclick = startListen;
@@ -1239,7 +1245,80 @@
     }
     return false;   // समजले नाही → शब्द-पद्धत
   }
-  window.__vcAI = { ready:ready, route:route };
+  /* ---- iPhone: आवाज थेट रेकॉर्ड करून AI कडे (कीबोर्डची गरज नाही) ---- */
+  var R = null;   // चालू रेकॉर्डिंग
+  function $(id){ return document.getElementById(id); }
+  function canRecord(){ return ready() && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!(window.AudioContext || window.webkitAudioContext); }
+  function b64(buf){ var b = new Uint8Array(buf), s = "", i; for(i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
+  function wav(chunks, rate){
+    var n = 0; chunks.forEach(function(c){ n += c.length; });
+    var all = new Float32Array(n), o = 0; chunks.forEach(function(c){ all.set(c, o); o += c.length; });
+    var ratio = rate / 16000, len = Math.floor(n / ratio), pcm = new Int16Array(len);
+    for(var i = 0; i < len; i++){ var v = all[Math.floor(i * ratio)]; v = Math.max(-1, Math.min(1, v)); pcm[i] = v < 0 ? v * 0x8000 : v * 0x7FFF; }
+    var buf = new ArrayBuffer(44 + pcm.length * 2), dv = new DataView(buf);
+    var ws = function(off, str){ for(var k = 0; k < str.length; k++) dv.setUint8(off + k, str.charCodeAt(k)); };
+    ws(0, "RIFF"); dv.setUint32(4, 36 + pcm.length * 2, true); ws(8, "WAVE"); ws(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true);
+    dv.setUint16(22, 1, true); dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    ws(36, "data"); dv.setUint32(40, pcm.length * 2, true);
+    new Int16Array(buf, 44).set(pcm);
+    return buf;
+  }
+  function cleanup(){
+    if(!R) return;
+    try{ R.proc.disconnect(); R.src.disconnect(); }catch(e){}
+    try{ R.stream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+    try{ R.ctx.close(); }catch(e){}
+    try{ $("vcMicBig").classList.remove("on"); }catch(e){}
+  }
+  function cancelRecord(){ if(R){ R.cancel = true; cleanup(); R = null; } }
+  function toggleRecord(){
+    if(R){ finish(); return; }
+    var AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();   // बटण दाबतानाच (iPhone चा नियम)
+    try{ ctx.resume(); }catch(e){}
+    R = { ctx:ctx, chunks:[], spoke:false, silent:0, total:0 };
+    $("vcHeard").textContent = ""; $("vcStatus").textContent = "माइक सुरू होत आहे…";
+    navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true } }).then(function(stream){
+      if(!R || R.cancel){ stream.getTracks().forEach(function(t){ t.stop(); }); return; }
+      R.stream = stream; R.src = ctx.createMediaStreamSource(stream); R.proc = ctx.createScriptProcessor(4096, 1, 1);
+      R.proc.onaudioprocess = function(e){
+        if(!R) return;
+        var d = e.inputBuffer.getChannelData(0), sum = 0; R.chunks.push(new Float32Array(d));
+        for(var i = 0; i < d.length; i++) sum += d[i] * d[i];
+        var rms = Math.sqrt(sum / d.length), ms = d.length / ctx.sampleRate * 1000; R.total += ms;
+        if(rms > 0.015){ R.spoke = true; R.silent = 0; } else if(R.spoke) R.silent += ms;
+        if((R.spoke && R.silent > 1500) || R.total > 15000 || (!R.spoke && R.total > 7000)) setTimeout(finish, 0);   // बोलून थांबलात की आपोआप
+      };
+      R.src.connect(R.proc); R.proc.connect(ctx.destination);
+      $("vcMicBig").classList.add("on"); $("vcStatus").textContent = "ऐकत आहे… बोला (थांबलात की आपोआप पाठवेल)";
+    }).catch(function(){
+      cleanup(); R = null;
+      $("vcStatus").textContent = "माइकची परवानगी मिळाली नाही. खालच्या जागेत दाबा आणि कीबोर्डवरचा माइक वापरा.";
+    });
+  }
+  function finish(){
+    var r = R; if(!r || r.done) return; r.done = true; cleanup(); R = null;
+    if(!r.spoke || !r.chunks.length){ $("vcStatus").textContent = "काहीच ऐकू आलं नाही. पुन्हा माइक दाबा."; return; }
+    var U = window.__vcUI, s = sess(), data = b64(wav(r.chunks, r.ctx.sampleRate));
+    $("vcStatus").textContent = "माइक दाबा आणि बोला"; U.say("समजून घेत आहे…");
+    var done = false, timer = setTimeout(function(){ if(done) return; done = true; U.say("उत्तर यायला वेळ लागतोय. पुन्हा माइक दाबा, किंवा खाली लिहा."); }, 20000);
+    fetch(API_URL, { method:"POST", headers:{ "Content-Type":"text/plain;charset=utf-8" },
+      body:JSON.stringify({ action:"aiAudio", employeeId:s.employeeId, sessionToken:s.sessionToken, audio:data, mime:"audio/wav" }) })
+    .then(function(x){ return x.json(); })
+    .then(function(res){
+      if(done) return; done = true; clearTimeout(timer);
+      if(!res || !res.ok){ if(res && (res.noKey || /Unknown action/.test(res.error || ""))) stopAI();
+        U.say("आवाज समजला नाही. पुन्हा बोला, किंवा खालच्या जागेत कीबोर्डच्या माइकने बोला."); return; }
+      var rr = res.r || {}, heard = S(rr.heard);
+      $("vcHeard").textContent = heard ? "“" + heard + "”" : "";
+      var mob = (digits(S(rr.mobile)).match(/[6-9]\d{9}/) || [])[0] || "";
+      // आधी प्रश्न विचारला असेल (नाव? हो/नाही? कोणतं गाव?) तर उत्तर तिकडेच
+      var busy = (window.__vcQuote && window.__vcQuote.busy()) || (window.__vcProp && window.__vcProp.busy()) || U.hasPending();
+      if(busy){ if(heard) U.handleText(heard); else U.say("समजलं नाही, पुन्हा बोला."); return; }
+      if(!act(rr, mob, "", heard || "(आवाज)")){ if(heard) U.handleText(heard); else U.say("समजलं नाही, पुन्हा बोला."); }
+    })
+    .catch(function(){ if(done) return; done = true; clearTimeout(timer); U.say("Internet मुळे पाठवता आलं नाही. पुन्हा प्रयत्न करा."); });
+  }
+  window.__vcAI = { ready:ready, route:route, canRecord:canRecord, toggleRecord:toggleRecord, cancelRecord:cancelRecord };
 })();
 </script>
 </body>
