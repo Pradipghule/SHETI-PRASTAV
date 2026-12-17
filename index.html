@@ -123,7 +123,8 @@
   body.inapp #vcBarBtn{display:inline-flex !important;align-items:center;gap:4px}
   #vcPanel{position:fixed;inset:0;background:rgba(10,30,15,.55);z-index:30;display:flex;align-items:flex-end;justify-content:center;padding:12px}
   #vcPanel[hidden]{display:none}
-  .vcbox{background:#fff;border-radius:16px;width:100%;max-width:460px;padding:18px 16px calc(16px + env(safe-area-inset-bottom,0px));box-shadow:0 10px 30px rgba(0,0,0,.3)}
+  #vcPanel{right:auto;bottom:auto;width:100vw;height:100%;max-width:100vw}
+  .vcbox{background:#fff;border-radius:16px;width:100%;max-width:min(460px,calc(100vw - 24px));padding:18px 16px calc(16px + env(safe-area-inset-bottom,0px));box-shadow:0 10px 30px rgba(0,0,0,.3)}
   .vchead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
   .vchead b{color:var(--g);font-size:17px}
   .vchead button{background:none;border:0;font-size:22px;cursor:pointer;color:#6a7765;padding:4px 8px}
@@ -541,7 +542,10 @@
     choices(top.map(function(a){ return { label:nameOf(a), go:function(){ openApp(a, heard + " → " + nameOf(a)); } }; }));
   }
 
+  function noWeb(){ try{ return !SR || localStorage.getItem("vcNoWeb") === "1"; }catch(e){ return !SR; } }
+  var KB_MSG = "खालच्या जागेत दाबा आणि कीबोर्डवरचा माइक दाबून बोला. बोलून थांबलात की आज्ञा आपोआप चालेल.";
   function startListen(){
+    if(SR && noWeb()){ $("vcStatus").textContent = KB_MSG; try{ $("vcText").focus(); }catch(e){} return; }
     if(!SR){ $("vcStatus").textContent = "या Browser मध्ये आवाज ओळख नाही — खाली लिहून आज्ञा द्या."; $("vcText").focus(); return; }
     if(listening){ try{ rec.stop(); }catch(e){} return; }
     try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
@@ -563,14 +567,15 @@
       if(interim) $("vcHeard").textContent = "“" + interim + "…”";
     };
     rec.onerror = function(e){
-      var m = { "not-allowed":"माइकची परवानगी नाही — Browser मध्ये Microphone Allow करा.",
-                "service-not-allowed":"आवाज ओळख सेवा बंद आहे — iPhone वर Siri / Dictation चालू करा.",
+      var m = { "not-allowed":"फोनचा माइक ठीक आहे, पण हा Browser वेबसाईटला थेट आवाज ओळखू देत नाही.",
+                "service-not-allowed":"फोनचा माइक ठीक आहे, पण Safari वेबसाईटला थेट आवाज ओळखू देत नाही.",
                 "no-speech":"काहीच ऐकू आलं नाही. पुन्हा माइक दाबा.",
                 "network":"Internet नाही — आवाज ओळखण्यासाठी Internet लागतं. खाली लिहून आज्ञा द्या.",
                 "audio-capture":"माइक सापडला नाही — माइक जोडलेला आहे का ते तपासा." };
-      $("vcStatus").textContent = (m[e.error] || "आवाज ओळख अडचण") + " [" + e.error + "]";
+      $("vcStatus").textContent = (m[e.error] || ("आवाज ओळख अडचण [" + e.error + "]"));
+      if(e.error === "service-not-allowed" || e.error === "not-allowed"){ try{ localStorage.setItem("vcNoWeb","1"); }catch(x){} }
       if(e.error !== "no-speech" && e.error !== "aborted"){
-        $("vcStatus").textContent += " — खालच्या जागेत दाबा आणि कीबोर्डवरचा माइक दाबून बोला.";
+        $("vcStatus").textContent += " " + KB_MSG;
         try{ $("vcText").focus(); }catch(x){}
       }
     };
@@ -584,8 +589,9 @@
 
   function openPanel(){
     $("vcPanel").hidden = false; $("vcHeard").textContent = ""; $("vcReply").textContent = ""; choices([]); pending = null;
-    $("vcStatus").textContent = SR ? "माइक दाबा आणि बोला" : "या Browser मध्ये आवाज ओळख नाही — खाली लिहून आज्ञा द्या.";
-    if(SR) startListen();
+    if(noWeb()){ $("vcStatus").textContent = KB_MSG; try{ $("vcText").focus(); }catch(e){} return; }
+    $("vcStatus").textContent = "माइक दाबा आणि बोला";
+    startListen();
   }
   function closePanel(){
     $("vcPanel").hidden = true; pending = null;
